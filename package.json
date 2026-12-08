@@ -46,14 +46,14 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@azure/msal-node": "7.2.3",
+    "@azure/msal-node": "7.2.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "dotenv": "17.4.2",
-    "jose": "6.2.18",
+    "jose": "6.3.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "tsx": "4.23.15",
     "typescript": "^7.0.2"
   }
