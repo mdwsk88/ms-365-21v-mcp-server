@@ -75,6 +75,7 @@ export type AppConfig = {
   oauthBridgePrompt?: string;
   oauthBridgeCallbackDelivery: 'redirect' | 'background';
   oauthBridgeStatePath: string;
+  oauthRedirectHosts: string[];
   toolExposureMode: ToolExposureMode;
   toolCategories: string[];
   directToolCategories: string[];
@@ -101,7 +102,8 @@ export class ConfigError extends Error {
 }
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
-dotenv.config({ path: path.join(packageRoot, '.env'), override: false });
+// quiet: dotenv 17 logs to stdout by default, which corrupts the stdio MCP channel.
+dotenv.config({ path: path.join(packageRoot, '.env'), override: false, quiet: true });
 
 function stripTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '');
@@ -178,6 +180,18 @@ function parseAllowedHosts(value: string | undefined): string[] {
 }
 
 const loopbackHttpHosts = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/** Host names allowed in OAuth client redirect URIs: exact names, *.suffix wildcards, or * for any. */
+function parseRedirectHosts(value: string | undefined): string[] {
+  const hosts = parseList(value).map(entry => {
+    const lower = entry.toLowerCase();
+    if (lower === '*' || /^\*\.[a-z0-9.-]+$/.test(lower)) return lower;
+    const hostname = hostnameOf(entry);
+    if (!hostname) throw new ConfigError(`MCP_OAUTH_REDIRECT_HOSTS contains an invalid host name: ${entry}`);
+    return hostname;
+  });
+  return [...new Set(hosts)];
+}
 
 /**
  * Host header allow-list for DNS-rebinding protection. A loopback bind, as behind a same-host
@@ -477,6 +491,7 @@ export function loadConfig(): AppConfig {
     oauthBridgePrompt,
     oauthBridgeCallbackDelivery,
     oauthBridgeStatePath,
+    oauthRedirectHosts: parseRedirectHosts(optionalEnv('MCP_OAUTH_REDIRECT_HOSTS')),
     toolExposureMode,
     toolCategories,
     directToolCategories,
