@@ -6,6 +6,12 @@
 
 - Backport the OAuth client redirect policy from PR #47 to the v0.2.0 release line. Registration and authorization now validate client redirect URIs; legacy client registrations are rechecked. No changes to tools, Graph scopes, role filtering, or confirmation policy.
 
+- Update the locked production dependencies to address the current npm audit findings, including MSAL Node and Zod. No application tool or permission changes.
+
+### Fixed
+
+- Backport the quiet dotenv initialization from upstream so the stdio MCP transport emits only JSON-RPC on stdout.
+
 ### Migration
 
 - Loopback HTTP(S) and supported private-use native app schemes remain compatible. Web clients must use HTTPS on a trusted host explicitly configured in `MCP_OAUTH_REDIRECT_HOSTS`; set this before upgrading. Exact host names and `*.suffix` are supported. Do not use `*` unless you intentionally trust every HTTPS host. No new Entra permissions or Microsoft callback URIs are needed.
