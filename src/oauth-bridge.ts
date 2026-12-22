@@ -326,14 +326,55 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1';
+}
+
 function isLoopbackRedirect(value: string): boolean {
   try {
-    const url = new URL(value);
-    const hostname = url.hostname.toLowerCase();
-    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1';
+    return isLoopbackHostname(new URL(value).hostname);
   } catch {
     return false;
   }
+}
+
+// Schemes that never identify a native app callback: browsers run, render or send these themselves.
+const refusedRedirectSchemes = new Set([
+  'about:', 'blob:', 'callto:', 'data:', 'file:', 'ftp:', 'intent:', 'javascript:', 'mailto:', 'sms:', 'tel:', 'vbscript:', 'ws:', 'wss:'
+]);
+
+function redirectHostAllowed(allowed: string[], hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return allowed.some(entry =>
+    entry === '*' ? true : entry.startsWith('*.') ? host.endsWith(entry.slice(1)) : entry === host
+  );
+}
+
+/**
+ * Why a client redirect URI is refused, or undefined when it is allowed. Loopback addresses and
+ * private-use native app schemes (RFC 8252) are always allowed; other hosts must use https and be
+ * listed in MCP_OAUTH_REDIRECT_HOSTS. Otherwise anyone could register a client whose redirect URI
+ * they control and phish a signed-in user's authorization code: Microsoft shows no consent prompt
+ * for this server's own, already consented client.
+ */
+export function redirectUriProblem(config: Pick<AppConfig, 'oauthRedirectHosts'>, value: string): string | undefined {
+  if (value.length > 2000) return 'is longer than 2000 characters';
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return 'is not an absolute URI';
+  }
+  if (url.hash) return 'must not contain a fragment';
+  if (url.protocol === 'http:' || url.protocol === 'https:') {
+    if (isLoopbackHostname(url.hostname)) return undefined;
+    if (url.protocol !== 'https:') return 'must use https unless it points to a loopback address';
+    if (redirectHostAllowed(config.oauthRedirectHosts, url.hostname)) return undefined;
+    return `points to ${url.hostname}, which is not in MCP_OAUTH_REDIRECT_HOSTS`;
+  }
+  if (refusedRedirectSchemes.has(url.protocol)) return `uses the ${url.protocol} scheme`;
+  return undefined;
 }
 
 function callbackDeliveryPage(callbackUrl: string): string {
@@ -536,6 +577,15 @@ export function mountOAuthBridgeRoutes(app: any, config: AppConfig): void {
       return;
     }
 
+    for (const redirectUri of redirectUris) {
+      const problem = redirectUriProblem(config, redirectUri);
+      if (problem) {
+        oauthBridgeLog('dynamic_client_rejected_redirect', { problem, ...safeUrlDetails(redirectUri) });
+        sendOAuthError(res, 400, 'invalid_redirect_uri', `redirect_uri ${problem}.`);
+        return;
+      }
+    }
+
     const client: DynamicClient = {
       clientId: randomToken('mcp_client'),
       clientName: typeof body.client_name === 'string' ? body.client_name : 'MCP OAuth Client',
@@ -607,6 +657,14 @@ export function mountOAuthBridgeRoutes(app: any, config: AppConfig): void {
           ...safeUrlDetails(redirectUri)
         });
         sendOAuthError(res, 400, 'invalid_request', 'Unknown client_id or redirect_uri.');
+        return;
+      }
+
+      // Clients registered before the redirect policy applied are held to it here.
+      const redirectProblem = redirectUriProblem(config, redirectUri);
+      if (redirectProblem) {
+        oauthBridgeLog('authorize_rejected_redirect_policy', { problem: redirectProblem, ...safeUrlDetails(redirectUri) });
+        sendOAuthError(res, 400, 'invalid_request', `redirect_uri ${redirectProblem}.`);
         return;
       }
 

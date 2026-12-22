@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.1] - Unreleased
+
+### Security
+
+- Backport the OAuth client redirect policy from PR #47 to the v0.2.0 release line. Registration and authorization now validate client redirect URIs; legacy client registrations are rechecked. No changes to tools, Graph scopes, role filtering, or confirmation policy.
+
+### Migration
+
+- Loopback HTTP(S) and supported private-use native app schemes remain compatible. Web clients must use HTTPS on a trusted host explicitly configured in `MCP_OAUTH_REDIRECT_HOSTS`; set this before upgrading. Exact host names and `*.suffix` are supported. Do not use `*` unless you intentionally trust every HTTPS host. No new Entra permissions or Microsoft callback URIs are needed.
+
 ## [0.2.0] - 2026-10-14
 
 Tool slimming: clients see a small set of high-frequency read tools, and everything else is reached through discovery. Also adds Host header validation for loopback deployments behind a reverse proxy. **Breaking:** default exposure mode and several tool outputs changed; see Migration.
