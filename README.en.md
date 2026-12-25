@@ -2,6 +2,8 @@
 
 **Connect MCP-capable AI clients to Microsoft 365 operated by 21Vianet, as the signed-in user.**
 
+[![mdwsk88/ms-365-21v-mcp-server MCP server](https://glama.ai/mcp/servers/mdwsk88/ms-365-21v-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/mdwsk88/ms-365-21v-mcp-server)
+
 [中文](README.md) · [Quickstart (Chinese)](docs/QUICKSTART.md) · [Deployment reference (Chinese)](DEPLOYMENT.md) · [Tool catalog](docs/TOOL_CATALOG.md)
 
 A Streamable HTTP MCP gateway with an OAuth bridge, delegated Microsoft Graph access, per-user App Roles, write confirmations and audit logging. It targets the China cloud, not global Microsoft 365 or personal Outlook accounts. This is not an official Microsoft or 21Vianet product.

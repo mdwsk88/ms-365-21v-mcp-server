@@ -7,6 +7,7 @@
 [![CI](https://github.com/mdwsk88/ms-365-21v-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/mdwsk88/ms-365-21v-mcp-server/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/mdwsk88/ms-365-21v-mcp-server)](https://github.com/mdwsk88/ms-365-21v-mcp-server/releases/latest)
+[![mdwsk88/ms-365-21v-mcp-server MCP server](https://glama.ai/mcp/servers/mdwsk88/ms-365-21v-mcp-server/badges/score.svg)](https://glama.ai/mcp/servers/mdwsk88/ms-365-21v-mcp-server)
 
 [快速上手](docs/QUICKSTART.md) · [完整部署](DEPLOYMENT.md) · [使用场景](USER_GUIDE.md) · [工具目录](docs/TOOL_CATALOG.md) · [English](README.en.md)
 
