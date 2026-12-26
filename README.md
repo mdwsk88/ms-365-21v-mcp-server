@@ -91,14 +91,14 @@ npm run start:http
 
 ### 使用已发布的 Docker 镜像
 
-配置好 Entra 和 `.env` 后，可以直接使用镜像，无需在本机编译：
+首次 Docker 安装请使用 [v0.2.1 发布版](https://github.com/mdwsk88/ms-365-21v-mcp-server/releases/tag/v0.2.1) 的配置文件，按 [Docker 镜像说明](https://github.com/mdwsk88/ms-365-21v-mcp-server/blob/v0.2.1/docs/CONTAINER.md) 配置 Entra 和 `.env`，在 `.env` 中明确设置 `MCP_IMAGE_TAG=v0.2.1` 后执行：
 
 ```bash
 docker compose -f docker-compose.release.yml pull
 docker compose -f docker-compose.release.yml up -d
 ```
 
-默认镜像为 `ghcr.io/mdwsk88/ms-365-21v-mcp-server:v0.2.0`，支持 Linux amd64 / arm64。使用旧版 Compose 文件时，在 `.env` 中设置 `MCP_IMAGE_TAG=v0.2.0` 后再执行上述命令；已有该设置时以你指定的版本为准。配置文件下载、首次启动和升级回退见 [Docker 镜像说明](docs/CONTAINER.md)，更新记录见 [Releases](https://github.com/mdwsk88/ms-365-21v-mcp-server/releases)。
+发布镜像为 `ghcr.io/mdwsk88/ms-365-21v-mcp-server:v0.2.1`，支持 Linux amd64 / arm64。原始 `main` 分支的 Compose 文件仍默认 `v0.2.0`，已有 `MCP_IMAGE_TAG` 设置优先；不要将其误当最新稳定版。已有 v0.2.0 部署升级前请先阅读 [v0.2.1 升级说明](https://github.com/mdwsk88/ms-365-21v-mcp-server/releases/tag/v0.2.1)，配置 OAuth HTTPS 回调白名单（如适用），保留并备份 `.env` 与状态卷；已运行更新版本的部署不要降级。
 
 ## 配置错了，从哪里查？
 
