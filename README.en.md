@@ -35,14 +35,14 @@ Already have a deployment? Use `npm run doctor`; do not replace an existing `.en
 
 ## Prebuilt Docker image
 
-After configuring Entra and `.env`, run:
+For a new Docker installation, use the [v0.2.1 release files](https://github.com/mdwsk88/ms-365-21v-mcp-server/releases/tag/v0.2.1) and follow the [versioned container setup](https://github.com/mdwsk88/ms-365-21v-mcp-server/blob/v0.2.1/docs/CONTAINER.md). Configure Entra and `.env`, explicitly set `MCP_IMAGE_TAG=v0.2.1` in `.env`, then run:
 
 ```bash
 docker compose -f docker-compose.release.yml pull
 docker compose -f docker-compose.release.yml up -d
 ```
 
-The default image is `ghcr.io/mdwsk88/ms-365-21v-mcp-server:v0.2.0`, for Linux amd64/arm64. With an older Compose file, set `MCP_IMAGE_TAG=v0.2.0` in `.env` before running the commands above; an existing override takes precedence over the default. See [container setup and rollback](docs/CONTAINER.md) and [Releases](https://github.com/mdwsk88/ms-365-21v-mcp-server/releases) for deployment files and changes. The Compose file binds to localhost and persists state in a named volume; remote clients need an HTTPS reverse proxy.
+The published image is `ghcr.io/mdwsk88/ms-365-21v-mcp-server:v0.2.1` for Linux amd64/arm64. The raw `main` Compose file still defaults to `v0.2.0`; an existing `MCP_IMAGE_TAG` override takes precedence. Before upgrading an existing v0.2.0 deployment, read the [v0.2.1 upgrade notes](https://github.com/mdwsk88/ms-365-21v-mcp-server/releases/tag/v0.2.1) and configure the OAuth HTTPS callback allowlist where applicable. Preserve and back up the existing `.env` and state volume; do not downgrade deployments already running a newer version. The Compose file binds to localhost and persists state in a named volume; remote clients need an HTTPS reverse proxy.
 
 ## Examples after enabling the relevant modules
 
