@@ -6,29 +6,40 @@ import {
   deleteMailFolder,
   deleteMessageAttachment,
   getMailFolder,
-  getMessageAttachment,
   listChildMailFolders,
-  listFolderMessages,
   updateMailFolder
 } from '../graph-extended.js';
 import {
   createDraftMessage,
   deleteMessage,
   forwardMessage,
-  getMessage,
   listMailFolders,
   listMessageAttachments,
-  listMyMessages,
   moveMessage,
   replyToMessage,
-  searchMyMessages,
   sendDraftMessage,
   sendMail,
   updateMessageReadState
 } from '../graph.js';
+import {
+  getMailAttachment,
+  listMailOverview,
+  readMailMessage,
+  readMailMessages,
+  searchMailOverview
+} from '../graph-scenarios.js';
 import { recipientSchema } from './schemas.js';
 import { describeTool, runTool } from './results.js';
 import type { ToolModule } from './types.js';
+
+const mailboxSchema = z
+  .string()
+  .min(1)
+  .max(320)
+  .optional()
+  .describe(
+    'Read another mailbox instead of your own: a shared mailbox or one delegated to you, by email address or user ID. Needs delegated Mail.Read.Shared.'
+  );
 
 export const mailModule: ToolModule = {
   category: 'mail',
@@ -42,7 +53,6 @@ export const mailModule: ToolModule = {
     'mail_list_folders',
     'mail_get_folder',
     'mail_list_child_folders',
-    'mail_list_folder_messages',
     'mail_create_folder',
     'mail_update_folder',
     'mail_delete_folder',
@@ -66,15 +76,29 @@ export const mailModule: ToolModule = {
       {
         title: 'List My Mail',
         description: describeTool(
-          'List recent messages in the signed-in user mailbox. Supports recent mail and unread mail queries. Requires delegated Mail.Read.',
-          ['查看我的邮件', '看最近邮件', '查看未读邮件', '列出收件箱邮件']
+          'List mail newest first with sender, recipients, preview, read and flag state. Filter by folder (inbox by default, or all), time window, unread, flagged, importance or sender address. Use mail_search_messages for keywords. mailbox reads a shared or delegated mailbox. Requires delegated Mail.Read.',
+          ['查看我的邮件', '看最近邮件', '查看未读邮件', '查看标旗邮件', '某段时间的邮件', '列出收件箱邮件', '查看共享邮箱']
         ),
         inputSchema: {
-          top: z.number().int().min(1).max(50).optional().describe('Number of messages to return, from 1 to 50.'),
-          unreadOnly: z.boolean().optional().describe('Whether to return unread messages only.')
-        }
+          top: z.number().int().min(1).max(50).optional().describe('Messages to return, from 1 to 50. Defaults to 20.'),
+          folder: z
+            .string()
+            .min(1)
+            .max(300)
+            .optional()
+            .describe('inbox (default), all, sentitems, drafts, deleteditems, archive, junkemail, or a folder ID.'),
+          since: z.string().max(40).optional().describe('Received at or after this ISO date-time (China Standard Time if no offset).'),
+          until: z.string().max(40).optional().describe('Received before this ISO date-time.'),
+          unreadOnly: z.boolean().optional().describe('Only unread messages.'),
+          flaggedOnly: z.boolean().optional().describe('Only flagged (follow-up) messages.'),
+          importance: z.enum(['low', 'normal', 'high']).optional().describe('Only this importance.'),
+          from: z.string().max(320).optional().describe('Only messages from this sender email address.'),
+          mailbox: mailboxSchema,
+          cursor: z.string().max(4000).optional().describe('nextCursor from the previous call.')
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
       },
-      async ({ top, unreadOnly }) => runTool(async () => listMyMessages(config, top, unreadOnly))
+      async input => runTool(async () => listMailOverview(config, input))
     );
 
     server.registerTool(
@@ -82,15 +106,19 @@ export const mailModule: ToolModule = {
       {
         title: 'Search My Mail',
         description: describeTool(
-          'Search messages in the signed-in user mailbox by keyword. Requires delegated Mail.Read.',
-          ['搜索邮件', '按关键词查邮件', '查找某封邮件']
+          'Search mail by keywords with KQL, for example "budget", "from:Zhang Wei", "subject:review", "hasAttachments:true". Searches all folders unless folder is set; mailbox searches a shared or delegated mailbox. Requires delegated Mail.Read.',
+          ['搜索邮件', '按关键词查邮件', '查找某人发的邮件', '查找某封邮件', '搜索共享邮箱']
         ),
         inputSchema: {
-          query: z.string().min(1).max(200).describe('Search query, such as sender, subject, or body keywords.'),
-          top: z.number().int().min(1).max(50).optional().describe('Number of messages to return, from 1 to 50.')
-        }
+          query: z.string().min(1).max(200).describe('Keywords or KQL such as from:, to:, subject:, body:, hasAttachments:.'),
+          top: z.number().int().min(1).max(50).optional().describe('Messages to return, from 1 to 50. Defaults to 20.'),
+          folder: z.string().min(1).max(300).optional().describe('Limit to a folder such as inbox; defaults to all folders.'),
+          mailbox: mailboxSchema,
+          cursor: z.string().max(4000).optional().describe('nextCursor from the previous call.')
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
       },
-      async ({ query, top }) => runTool(async () => searchMyMessages(config, query, top))
+      async input => runTool(async () => searchMailOverview(config, input))
     );
 
     server.registerTool(
@@ -98,14 +126,52 @@ export const mailModule: ToolModule = {
       {
         title: 'Get Mail Details',
         description: describeTool(
-          'Read detailed content for a message, including body, sender, recipients, and attachment flag. Requires delegated Mail.Read.',
-          ['查看邮件详情', '读取邮件正文', '查看邮件内容', '查看邮件收件人']
+          'Read one message, or up to 10 with messageIds, as plain text with recipients and attachment list. Text is cleaned for reading: Safe Links unwrapped, tracking parameters and invisible padding removed, links over 500 characters outside Microsoft 365 shortened to [link: host]; clean false keeps the text as Outlook renders it. onlyNewContent drops quoted earlier mails; a long body continues with offset. Requires delegated Mail.Read.',
+          ['查看邮件详情', '读取邮件正文', '查看邮件内容', '查看邮件附件列表', '批量读取多封邮件']
         ),
         inputSchema: {
-          messageId: z.string().min(1).max(300).describe('Message ID from a mail list or search result.')
-        }
+          messageId: z.string().min(1).max(300).optional().describe('Message ID from a mail list or search result.'),
+          messageIds: z
+            .array(z.string().min(1).max(300))
+            .min(1)
+            .max(10)
+            .optional()
+            .describe('Up to 10 message IDs to read in one call instead of messageId. Failed messages come back with an error.'),
+          bodyFormat: z.enum(['text', 'html']).optional().describe('Body format. Defaults to text.'),
+          onlyNewContent: z
+            .boolean()
+            .optional()
+            .describe('Return only the content new in this message, without the quoted thread. Defaults to false.'),
+          maxChars: z
+            .number()
+            .int()
+            .min(200)
+            .max(100000)
+            .optional()
+            .describe('Maximum body characters per message. Defaults to 20000; with messageIds 8000, at most 20000.'),
+          offset: z
+            .number()
+            .int()
+            .min(0)
+            .optional()
+            .describe('Body character offset for a single messageId, from body.nextOffset of a previous call.'),
+          includeAttachments: z.boolean().optional().describe('Include the attachment list. Defaults to true.'),
+          clean: z
+            .boolean()
+            .optional()
+            .describe('Clean text bodies for reading. Defaults to true; false returns the text exactly as Outlook renders it.'),
+          mailbox: mailboxSchema
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
       },
-      async ({ messageId }) => runTool(async () => getMessage(config, messageId))
+      async ({ messageId, messageIds, ...options }) =>
+        runTool(async () => {
+          if (messageIds) {
+            return readMailMessages(config, { ...options, messageIds: messageId ? [messageId, ...messageIds] : messageIds });
+          }
+          if (!messageId) throw new Error('Provide messageId, or messageIds to read several messages.');
+          return readMailMessage(config, { ...options, messageId });
+        })
     );
 
     server.registerTool(
@@ -156,25 +222,6 @@ export const mailModule: ToolModule = {
       },
       async ({ folderId, top, includeHidden }) =>
         runTool(async () => listChildMailFolders(config, folderId, top, includeHidden))
-    );
-
-    server.registerTool(
-      'mail_list_folder_messages',
-      {
-        title: 'List Mail In Folder',
-        description: describeTool('List recent messages in a selected mailbox folder. Requires delegated Mail.Read.', [
-          '查看指定文件夹邮件',
-          '查看归档邮件',
-          '列出草稿箱邮件'
-        ]),
-        inputSchema: {
-          folderId: z.string().min(1).max(300).describe('Folder ID or well-known folder name.'),
-          top: z.number().int().min(1).max(50).optional().describe('Number of messages to return.'),
-          unreadOnly: z.boolean().optional().describe('Whether to return unread messages only.')
-        }
-      },
-      async ({ folderId, top, unreadOnly }) =>
-        runTool(async () => listFolderMessages(config, folderId, top, unreadOnly))
     );
 
     server.registerTool(
@@ -248,17 +295,23 @@ export const mailModule: ToolModule = {
       {
         title: 'Get Mail Attachment',
         description: describeTool(
-          'Read one mail attachment. Set raw=true to return file bytes as base64, limited to 10 MB. Requires delegated Mail.Read.',
-          ['读取邮件附件', '下载邮件附件', '查看附件内容']
+          'Read one mail attachment for an agent: small text files (txt, csv, json, md...) come back as text; other files as a single-use, short-lived download URL to fetch and parse on the client; attached cloud files as their link. Get attachment ids from mail_get_message. Requires delegated Mail.Read.',
+          ['读取邮件附件', '下载邮件附件', '查看附件内容', '打开邮件里的文件']
         ),
         inputSchema: {
           messageId: z.string().min(1).max(300).describe('Message ID.'),
-          attachmentId: z.string().min(1).max(500).describe('Attachment ID.'),
-          raw: z.boolean().optional().describe('Return raw attachment bytes as base64. Defaults to false.')
-        }
+          attachmentId: z.string().min(1).max(500).describe('Attachment ID from mail_get_message.'),
+          format: z
+            .enum(['url', 'base64'])
+            .optional()
+            .describe('url (default on HTTP deployments): single-use download URL. base64: inline bytes, up to 10 MB.'),
+          includeText: z.boolean().optional().describe('Return small plain-text attachments inline. Defaults to true.'),
+          maxTextChars: z.number().int().min(200).max(100000).optional().describe('Maximum inline text characters. Defaults to 20000.'),
+          mailbox: mailboxSchema
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
       },
-      async ({ messageId, attachmentId, raw }) =>
-        runTool(async () => getMessageAttachment(config, messageId, attachmentId, raw))
+      async input => runTool(async () => getMailAttachment(config, input))
     );
 
     server.registerTool(

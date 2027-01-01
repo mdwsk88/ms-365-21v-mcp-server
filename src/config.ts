@@ -16,6 +16,23 @@ export type OAuthBridgeMicrosoftClientType = 'public' | 'confidential_web';
 export type SendMode = 'confirm' | 'automatic';
 export type ToolExposureMode = 'direct' | 'discovery' | 'hybrid';
 
+/**
+ * Read-only tools listed directly in hybrid mode when MCP_DIRECT_TOOLS is unset:
+ * the high-frequency Teams chat, mail, calendar and document scenarios.
+ * Everything else stays reachable through gateway_search_tools and gateway_execute_tool.
+ */
+export const defaultDirectTools = [
+  'teams_list_chats',
+  'teams_list_chat_messages',
+  'mail_list_messages',
+  'mail_search_messages',
+  'mail_get_message',
+  'mail_get_attachment',
+  'calendar_list_view',
+  'files_search',
+  'files_get_download_url'
+];
+
 export type AppConfig = {
   tenantId?: string;
   clientId?: string;
@@ -35,9 +52,16 @@ export type AppConfig = {
   transport: 'stdio' | 'http';
   httpPort: number;
   httpHost: string;
+  allowedHosts: string[];
   httpPath: string;
   oauthHttpPath?: string;
   httpStateless: boolean;
+  httpSessionIdleMinutes: number;
+  httpMaxSessions: number;
+  trustProxy: false | number | string;
+  rateLimitEnabled: boolean;
+  rateLimitUserPerMinute: number;
+  rateLimitIpPerMinute: number;
   publicBaseUrl?: string;
   publicPathPrefix: string;
   resourceUrl: string;
@@ -58,17 +82,22 @@ export type AppConfig = {
   oauthBridgePrompt?: string;
   oauthBridgeCallbackDelivery: 'redirect' | 'background';
   oauthBridgeStatePath: string;
+  oauthDynamicRegistration: boolean;
+  oauthRedirectHosts: string[];
   toolExposureMode: ToolExposureMode;
   toolCategories: string[];
   directToolCategories: string[];
   directTools: string[];
   disabledGraphScopes: string[];
+  allowedGraphScopes: string[];
+  readOnly: boolean;
   roleBasedFiltering: boolean;
   auditLogEnabled: boolean;
   auditLogPath: string;
   sendMode: SendMode;
   confirmOperations: string[];
   confirmTtlSeconds: number;
+  attachmentUrlTtlSeconds: number;
   graphResilience: GraphResilienceConfig;
   adminToken?: string;
   downstreamServices: DownstreamMcp[];
@@ -84,7 +113,8 @@ export class ConfigError extends Error {
 }
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url));
-dotenv.config({ path: path.join(packageRoot, '.env'), override: false });
+// quiet: dotenv 17 logs to stdout by default, which corrupts the stdio MCP channel.
+dotenv.config({ path: path.join(packageRoot, '.env'), override: false, quiet: true });
 
 function stripTrailingSlash(value: string): string {
   return value.replace(/\/+$/, '');
@@ -139,6 +169,71 @@ function parseList(value: string | undefined): string[] {
 function normalizeHttpPath(value: string | undefined): string {
   const pathValue = value?.trim() || '/mcp';
   return stripTrailingSlashExceptRoot(pathValue.startsWith('/') ? pathValue : `/${pathValue}`);
+}
+
+/** Host name of a URL or host[:port] value, lower-cased; IPv6 keeps its brackets. */
+function hostnameOf(value: string): string | undefined {
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(value) ? value : `http://${value}`;
+  try {
+    return new URL(candidate).hostname || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseAllowedHosts(value: string | undefined): string[] {
+  const hostnames = parseList(value).map(entry => {
+    const hostname = hostnameOf(entry);
+    if (!hostname) throw new ConfigError(`MCP_ALLOWED_HOSTS contains an invalid host name: ${entry}`);
+    return hostname;
+  });
+  return [...new Set(hostnames)];
+}
+
+const loopbackHttpHosts = new Set(['127.0.0.1', 'localhost', '::1']);
+
+/**
+ * Which proxies may set X-Forwarded-For, in Express "trust proxy" terms. Behind a same-host reverse
+ * proxy (a loopback bind) only loopback peers are trusted; otherwise no forwarded header is.
+ */
+function parseTrustProxy(value: string | undefined, httpHost: string): false | number | string {
+  if (value === undefined) return loopbackHttpHosts.has(httpHost) ? 'loopback' : false;
+  const normalized = value.trim().toLowerCase();
+  if (['false', '0', 'no', 'off', 'none'].includes(normalized)) return false;
+  if (normalized === 'true') {
+    throw new ConfigError(
+      'MCP_TRUST_PROXY=true would trust any X-Forwarded-For value a client sends. Set the number of proxies in front of the server, or their addresses, such as loopback.'
+    );
+  }
+  return /^\d+$/.test(normalized) ? Number.parseInt(normalized, 10) : value.trim();
+}
+
+/** Host names allowed in OAuth client redirect URIs: exact names, *.suffix wildcards, or * for any. */
+function parseRedirectHosts(value: string | undefined): string[] {
+  const hosts = parseList(value).map(entry => {
+    const lower = entry.toLowerCase();
+    if (lower === '*' || /^\*\.[a-z0-9.-]+$/.test(lower)) return lower;
+    const hostname = hostnameOf(entry);
+    if (!hostname) throw new ConfigError(`MCP_OAUTH_REDIRECT_HOSTS contains an invalid host name: ${entry}`);
+    return hostname;
+  });
+  return [...new Set(hosts)];
+}
+
+/**
+ * Host header allow-list for DNS-rebinding protection. A loopback bind, as behind a same-host
+ * reverse proxy, accepts the localhost names plus the configured public host names, so proxied
+ * requests that keep the public Host header still pass. MCP_ALLOWED_HOSTS adds names and also turns
+ * the check on for other binds. Without it, an all-interfaces bind keeps the SDK default (no check).
+ */
+export function hostHeaderAllowList(
+  config: Pick<AppConfig, 'httpHost' | 'allowedHosts' | 'resourceUrl' | 'publicBaseUrl' | 'oauthBridgeIssuer'>
+): string[] | undefined {
+  if (config.allowedHosts.length === 0 && !loopbackHttpHosts.has(config.httpHost)) return undefined;
+  const publicHosts = [config.resourceUrl, config.publicBaseUrl, config.oauthBridgeIssuer]
+    .map(value => (value ? hostnameOf(value) : undefined))
+    .filter((value): value is string => Boolean(value));
+  return [...new Set(['localhost', '127.0.0.1', '[::1]', ...publicHosts, ...config.allowedHosts])];
 }
 
 function publicPathPrefixFromUrl(value: string): string {
@@ -241,8 +336,8 @@ function parseSendMode(): SendMode {
 
 function parseToolExposureMode(): ToolExposureMode {
   const value = optionalEnv('MCP_TOOL_EXPOSURE_MODE')?.toLowerCase();
-  if (!value || value === 'direct') return 'direct';
-  if (value === 'discovery' || value === 'hybrid') return value;
+  if (!value || value === 'hybrid') return 'hybrid';
+  if (value === 'direct' || value === 'discovery') return value;
   throw new ConfigError('MCP_TOOL_EXPOSURE_MODE must be direct, discovery, or hybrid.');
 }
 
@@ -274,11 +369,13 @@ export function loadConfig(): AppConfig {
   const transport = parseTransport();
   const httpPort = integerEnv('MCP_HTTP_PORT', 3000);
   const httpHost = optionalEnv('MCP_HTTP_HOST') ?? '127.0.0.1';
+  const allowedHosts = parseAllowedHosts(optionalEnv('MCP_ALLOWED_HOSTS'));
   const httpPath = normalizeHttpPath(optionalEnv('MCP_HTTP_PATH'));
   const oauthHttpPathValue = optionalEnv('MCP_OAUTH_HTTP_PATH');
   const oauthHttpPath = oauthHttpPathValue ? normalizeHttpPath(oauthHttpPathValue) : undefined;
   const protectedHttpPath = oauthHttpPath ?? httpPath;
   const httpStateless = booleanEnv('MCP_HTTP_STATELESS', false);
+  const trustProxy = parseTrustProxy(optionalEnv('MCP_TRUST_PROXY'), httpHost);
   const publicBaseUrlValue = optionalEnv('MCP_PUBLIC_BASE_URL');
   const publicBaseUrl = publicBaseUrlValue ? stripTrailingSlash(publicBaseUrlValue) : undefined;
   const inboundTokenAudiences = parseList(optionalEnv('MCP_TOKEN_AUDIENCE'));
@@ -336,12 +433,21 @@ export function loadConfig(): AppConfig {
   const directToolCategories = [
     ...new Set(parseList(optionalEnv('MCP_DIRECT_TOOL_CATEGORIES')).map(value => value.toLowerCase()))
   ];
-  const directTools = [
-    ...new Set(parseList(optionalEnv('MCP_DIRECT_TOOLS')).map(value => value.toLowerCase()))
-  ];
+  const directToolsValue = optionalEnv('MCP_DIRECT_TOOLS');
+  const directTools =
+    directToolsValue === undefined
+      ? [...defaultDirectTools]
+      : directToolsValue.toLowerCase() === 'none'
+        ? []
+        : [...new Set(parseList(directToolsValue).map(value => value.toLowerCase()))];
   const disabledGraphScopes = [
     ...new Set(parseList(optionalEnv('MCP_DISABLED_GRAPH_SCOPES')).map(scopeName))
   ];
+  const allowedGraphScopesValue = optionalEnv('MCP_ALLOWED_GRAPH_SCOPES');
+  const allowedGraphScopes = [...new Set(parseList(allowedGraphScopesValue).map(scopeName))];
+  if (allowedGraphScopesValue !== undefined && allowedGraphScopes.length === 0) {
+    throw new ConfigError('MCP_ALLOWED_GRAPH_SCOPES is set but lists no scopes; unset it to allow every scope.');
+  }
   const graphResilience: GraphResilienceConfig = {
     maxRetries: positiveIntegerEnv('MCP_GRAPH_MAX_RETRIES', 3),
     initialBackoffMs: positiveIntegerEnv('MCP_GRAPH_INITIAL_BACKOFF_MS', 1000),
@@ -394,9 +500,16 @@ export function loadConfig(): AppConfig {
     transport,
     httpPort,
     httpHost,
+    allowedHosts,
     httpPath,
     oauthHttpPath,
     httpStateless,
+    httpSessionIdleMinutes: positiveIntegerEnv('MCP_HTTP_SESSION_IDLE_MINUTES', 480),
+    httpMaxSessions: positiveIntegerEnv('MCP_HTTP_MAX_SESSIONS', 200),
+    trustProxy,
+    rateLimitEnabled: booleanEnv('MCP_RATE_LIMIT_ENABLED', true),
+    rateLimitUserPerMinute: Math.max(1, positiveIntegerEnv('MCP_RATE_LIMIT_USER_PER_MINUTE', 600)),
+    rateLimitIpPerMinute: Math.max(1, positiveIntegerEnv('MCP_RATE_LIMIT_IP_PER_MINUTE', 120)),
     publicBaseUrl,
     publicPathPrefix,
     resourceUrl,
@@ -417,17 +530,23 @@ export function loadConfig(): AppConfig {
     oauthBridgePrompt,
     oauthBridgeCallbackDelivery,
     oauthBridgeStatePath,
+    oauthDynamicRegistration: booleanEnv('MCP_OAUTH_DYNAMIC_REGISTRATION', true),
+    oauthRedirectHosts: parseRedirectHosts(optionalEnv('MCP_OAUTH_REDIRECT_HOSTS')),
     toolExposureMode,
     toolCategories,
     directToolCategories,
     directTools,
     disabledGraphScopes,
+    allowedGraphScopes,
+    readOnly: booleanEnv('MCP_READ_ONLY', false),
     roleBasedFiltering: booleanEnv('MCP_ROLE_BASED_FILTERING', true),
     auditLogEnabled: booleanEnv('MCP_AUDIT_LOG_ENABLED', true),
     auditLogPath: resolvePath(optionalEnv('MCP_AUDIT_LOG_PATH'), '.tokens/audit'),
     sendMode: parseSendMode(),
     confirmOperations: parseList(optionalEnv('MCP_CONFIRM_OPERATIONS')).map(value => value.toLowerCase()),
     confirmTtlSeconds: Math.max(1, positiveIntegerEnv('MCP_CONFIRM_TTL_SECONDS', 300)),
+    // OBO tokens are reused only while at least 300 seconds remain, so a link must expire sooner.
+    attachmentUrlTtlSeconds: Math.min(280, Math.max(30, positiveIntegerEnv('MCP_ATTACHMENT_URL_TTL_SECONDS', 240))),
     graphResilience,
     adminToken: optionalEnv('MCP_ADMIN_TOKEN'),
     downstreamServices: parseDownstreamServices(optionalEnv('MCP_DOWNSTREAM_SERVICES')),

@@ -1,6 +1,6 @@
 {
   "name": "ms-365-21v-mcp-server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Policy-aware OAuth 2.1 MCP gateway for Microsoft 365 operated by 21Vianet",
   "license": "Apache-2.0",
@@ -34,6 +34,7 @@
     "start:http": "node dist/index.js --http",
     "setup": "node scripts/setup.mjs",
     "doctor": "node scripts/doctor.mjs",
+    "permissions": "node dist/index.js --list-permissions",
     "test:onboarding": "node --test test/onboarding.test.mjs",
     "docs:tools": "npm run build && node scripts/generate-tool-catalog.mjs",
     "check:public": "node scripts/public-release-check.mjs",
@@ -45,15 +46,15 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@azure/msal-node": "6.0.0",
-    "@modelcontextprotocol/sdk": "1.31.0",
-    "dotenv": "17.4.2",
-    "jose": "6.2.10",
-    "zod": "4.4.3"
+    "@azure/msal-node": "7.2.5",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "dotenv": "18.0.10",
+    "jose": "6.3.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.4",
-    "tsx": "4.23.13",
-    "typescript": "6.0.3"
+    "@types/node": "26.6.12",
+    "tsx": "4.23.16",
+    "typescript": "^7.1.2"
   }
 }

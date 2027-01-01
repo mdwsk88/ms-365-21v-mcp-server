@@ -18,11 +18,8 @@ import {
   softDeleteChatMessage,
   updateTeamChannel
 } from '../graph-extended.js';
+import { listChannelMessagesOverview, listChatMessagesWindow, listChatsOverview } from '../graph-scenarios.js';
 import {
-  listChannelMessageReplies,
-  listChannelMessages,
-  listChatMessages,
-  listMyChats,
   listMyJoinedTeams,
   listTeamChannels,
   replyToChannelMessage,
@@ -308,16 +305,19 @@ export const teamsModule: ToolModule = {
       {
         title: 'List Teams Channel Messages',
         description: describeTool(
-          'List recent messages in a Teams channel. Requires delegated ChannelMessage.Read.All and usually tenant admin consent.',
+          'List recent posts in a Teams channel as plain text with author, time, subject, mentions and attachments; read the replies of a post with teams_list_channel_message_replies. Requires delegated ChannelMessage.Read.All, which needs admin consent.',
           ['查看Teams频道消息', '读取频道聊天记录', '查看团队频道最近消息']
         ),
         inputSchema: {
           teamId: z.string().min(1).max(200).describe('Teams team ID.'),
           channelId: z.string().min(1).max(300).describe('Teams channel ID, usually from teams_list_channels.'),
-          top: z.number().int().min(1).max(50).optional().describe('Number of messages to return, from 1 to 50.')
-        }
+          top: z.number().int().min(1).max(50).optional().describe('Posts to return, from 1 to 50. Defaults to 20.'),
+          cursor: z.string().max(4000).optional().describe('nextCursor from the previous call.')
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
       },
-      async ({ teamId, channelId, top }) => runTool(async () => listChannelMessages(config, teamId, channelId, top))
+      async ({ teamId, channelId, top, cursor }) =>
+        runTool(async () => listChannelMessagesOverview(config, { teamId, channelId, top, cursor }))
     );
 
     server.registerTool(
@@ -325,18 +325,20 @@ export const teamsModule: ToolModule = {
       {
         title: 'List Teams Channel Message Replies',
         description: describeTool(
-          'List replies under a Teams channel message. Requires delegated ChannelMessage.Read.All and usually tenant admin consent.',
+          'List the replies under a Teams channel post as plain text, in the same shape as channel posts. Requires delegated ChannelMessage.Read.All, which needs admin consent.',
           ['查看Teams频道消息回复', '查看线程回复', '读取频道消息评论']
         ),
         inputSchema: {
           teamId: z.string().min(1).max(200).describe('Teams team ID.'),
           channelId: z.string().min(1).max(300).describe('Teams channel ID.'),
-          messageId: z.string().min(1).max(300).describe('Channel message ID.'),
-          top: z.number().int().min(1).max(50).optional().describe('Number of replies to return, from 1 to 50.')
-        }
+          messageId: z.string().min(1).max(300).describe('Channel post ID.'),
+          top: z.number().int().min(1).max(50).optional().describe('Replies to return, from 1 to 50. Defaults to 20.'),
+          cursor: z.string().max(4000).optional().describe('nextCursor from the previous call.')
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
       },
-      async ({ teamId, channelId, messageId, top }) =>
-        runTool(async () => listChannelMessageReplies(config, teamId, channelId, messageId, top))
+      async ({ teamId, channelId, messageId, top, cursor }) =>
+        runTool(async () => listChannelMessagesOverview(config, { teamId, channelId, messageId, top, cursor }))
     );
 
     server.registerTool(
@@ -402,14 +404,28 @@ export const teamsModule: ToolModule = {
       {
         title: 'List My Teams Chats',
         description: describeTool(
-          'List one-on-one and group Teams chats involving the signed-in user. Requires delegated Chat.Read.',
-          ['查看Teams聊天', '列出Teams会话', '查看群聊和私聊']
+          'List one-on-one, group and meeting Teams chats, most recently active first, with member names and the last message. Use since to keep only chats with new messages, and query to find a chat by person or topic. Requires delegated Chat.Read.',
+          ['查看Teams聊天', '找和某人的聊天', '最近有新消息的聊天', '查看群聊和私聊', '列出Teams会话']
         ),
         inputSchema: {
-          top: z.number().int().min(1).max(50).optional().describe('Number of chats to return, from 1 to 50.')
-        }
+          top: z.number().int().min(1).max(50).optional().describe('Maximum chats to return, from 1 to 50. Defaults to 20.'),
+          since: z
+            .string()
+            .max(40)
+            .optional()
+            .describe('Only chats whose last message is at or after this ISO date-time. Without an offset, China Standard Time is assumed.'),
+          query: z
+            .string()
+            .max(100)
+            .optional()
+            .describe('Match a member name, member email or chat topic. Space-separated words must all match.'),
+          chatType: z.enum(['oneOnOne', 'group', 'meeting']).optional().describe('Only this chat type.'),
+          cursor: z.string().max(4000).optional().describe('nextCursor from the previous call, with the same other arguments.')
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
       },
-      async ({ top }) => runTool(async () => listMyChats(config, top))
+      async ({ top, since, query, chatType, cursor }) =>
+        runTool(async () => listChatsOverview(config, { top, since, query, chatType, cursor }))
     );
 
     server.registerTool(
@@ -486,17 +502,28 @@ export const teamsModule: ToolModule = {
       'teams_list_chat_messages',
       {
         title: 'List Teams Chat Messages',
-        description: describeTool('List recent messages in a Teams chat. Requires delegated Chat.Read.', [
-          '查看Teams聊天消息',
-          '读取聊天记录',
-          '查看群聊消息'
-        ]),
+        description: describeTool(
+          'Read messages in a Teams chat as plain text, oldest first within a page, with sender, @mentions and shared files. Supports a since/until window and nextCursor for older messages. Requires delegated Chat.Read.',
+          ['查看Teams聊天消息', '读取聊天记录', '查看群聊消息', '看某段时间的聊天']
+        ),
         inputSchema: {
           chatId: z.string().min(1).max(300).describe('Chat ID from teams_list_chats.'),
-          top: z.number().int().min(1).max(50).optional().describe('Number of messages to return, from 1 to 50.')
-        }
+          top: z.number().int().min(1).max(50).optional().describe('Messages to fetch per page, from 1 to 50. Defaults to 20.'),
+          since: z.string().max(40).optional().describe('Only messages sent at or after this ISO date-time (China Standard Time if no offset).'),
+          until: z.string().max(40).optional().describe('Only messages sent before this ISO date-time.'),
+          cursor: z.string().max(4000).optional().describe('nextCursor from the previous call, with the same other arguments.'),
+          includeSystemMessages: z
+            .boolean()
+            .optional()
+            .describe('Include system events such as members added or meeting started. Defaults to false.'),
+          format: z.enum(['text', 'html']).optional().describe('Message body format. Defaults to text.')
+        },
+        annotations: { readOnlyHint: true, openWorldHint: true }
       },
-      async ({ chatId, top }) => runTool(async () => listChatMessages(config, chatId, top))
+      async ({ chatId, top, since, until, cursor, includeSystemMessages, format }) =>
+        runTool(async () =>
+          listChatMessagesWindow(config, { chatId, top, since, until, cursor, includeSystemMessages, format })
+        )
     );
 
     server.registerTool(
